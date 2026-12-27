@@ -1,5 +1,7 @@
 # cleanup-vps
 
+English version: [README.en.md](README.en.md)
+
 Laporan dan pembersihan aman untuk VPS Ubuntu dan Debian.
 
 Dry-run adalah bawaan. Tidak ada yang dihapus sampai kamu menjalankan
