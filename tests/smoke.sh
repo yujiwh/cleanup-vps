@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Smoke test: builds a fake root, checks dry-run deletes nothing,
-# then checks --apply deletes only the whitelisted old files.
+# Tes asap cleanup-vps dengan root palsu.
 set -uo pipefail
 
 cd "$(dirname "$0")/.." || exit 1
@@ -16,33 +15,49 @@ fail() {
 mkdir -p "$ROOT/var/log" "$ROOT/tmp" "$ROOT/var/tmp" \
   "$ROOT/var/cache/thumbnails" "$ROOT/var/cache/fontconfig" "$ROOT/home/user"
 
-# Old whitelisted files: should be reported, then deleted on --apply.
 echo old >"$ROOT/var/log/app.log.1.gz"
 echo old >"$ROOT/tmp/stale.tmp"
 echo cache >"$ROOT/var/cache/thumbnails/thumb.png"
-# Recent and user files: must survive everything.
 echo new >"$ROOT/var/log/app.log"
 echo new >"$ROOT/tmp/fresh.tmp"
 echo mine >"$ROOT/home/user/document.txt"
-
 touch -d '10 days ago' "$ROOT/var/log/app.log.1.gz" "$ROOT/tmp/stale.tmp"
 
 export CLEANUP_VPS_ROOT="$ROOT"
 
-bash "$SCRIPT" >/dev/null || fail "dry-run exited nonzero"
-[ -f "$ROOT/var/log/app.log.1.gz" ] || fail "dry-run deleted a rotated log"
-[ -f "$ROOT/tmp/stale.tmp" ] || fail "dry-run deleted a tmp file"
+bash -n "$SCRIPT" || fail "sintaks bash gagal"
+bash "$SCRIPT" --help | grep -q 'Menu interaktif' || fail "bantuan menu tidak ada"
+bash "$SCRIPT" --version | grep -q 'cleanup-vps 2.0.0' || fail "versi salah"
+bash "$SCRIPT" --days abc >/dev/null 2>&1 && fail "--days abc harus gagal"
+bash "$SCRIPT" clean --only tidakada >/dev/null 2>&1 && fail "modul asing harus gagal"
 
-bash "$SCRIPT" --apply --yes >/dev/null || fail "apply exited nonzero"
-[ ! -e "$ROOT/var/log/app.log.1.gz" ] || fail "old rotated log not deleted"
-[ ! -e "$ROOT/tmp/stale.tmp" ] || fail "old tmp file not deleted"
-[ ! -e "$ROOT/var/cache/thumbnails/thumb.png" ] || fail "thumbnail cache not deleted"
-[ -f "$ROOT/var/log/app.log" ] || fail "recent log was deleted"
-[ -f "$ROOT/tmp/fresh.tmp" ] || fail "recent tmp file was deleted"
-[ -f "$ROOT/home/user/document.txt" ] || fail "user data was touched"
+bash "$SCRIPT" report >/dev/null || fail "report gagal"
+[ -f "$ROOT/var/log/app.log.1.gz" ] || fail "report menghapus log"
+[ -f "$ROOT/tmp/stale.tmp" ] || fail "report menghapus tmp"
 
-bash "$SCRIPT" --help >/dev/null || fail "--help exited nonzero"
-bash "$SCRIPT" --version >/dev/null || fail "--version exited nonzero"
-bash "$SCRIPT" --days abc >/dev/null 2>&1 && fail "--days abc should fail"
+bash "$SCRIPT" clean --json >"$ROOT/out.json" || fail "json gagal"
+python3 -m json.tool "$ROOT/out.json" >/dev/null || fail "json tidak valid"
+
+printf 'DAYS=7\nTOP=5\n' >"$ROOT/test.conf"
+bash "$SCRIPT" clean --config "$ROOT/test.conf" --only logs >/dev/null ||
+  fail "konfigurasi atau only gagal"
+[ -f "$ROOT/var/log/app.log.1.gz" ] || fail "dry-run only menghapus log"
+
+if command -v script >/dev/null 2>&1; then
+  printf '11\n0\n' | script -qec "bash '$SCRIPT' --menu" /dev/null |
+    grep -q 'Pengaturan aktif' || fail "menu interaktif gagal"
+fi
+
+bash "$SCRIPT" clean --apply --yes --noninteractive >/dev/null ||
+  fail "apply gagal"
+[ ! -e "$ROOT/var/log/app.log.1.gz" ] || fail "log rotasi lama tidak dihapus"
+[ ! -e "$ROOT/tmp/stale.tmp" ] || fail "tmp lama tidak dihapus"
+[ ! -e "$ROOT/var/cache/thumbnails/thumb.png" ] || fail "cache thumbnail tidak dihapus"
+[ -f "$ROOT/var/log/app.log" ] || fail "log baru ikut terhapus"
+[ -f "$ROOT/tmp/fresh.tmp" ] || fail "tmp baru ikut terhapus"
+[ -f "$ROOT/home/user/document.txt" ] || fail "data pengguna disentuh"
+
+bash "$SCRIPT" clean --apply --noninteractive >/dev/null 2>&1 &&
+  fail "apply noninteraktif tanpa yes harus gagal"
 
 echo "smoke test OK"
