@@ -5,7 +5,7 @@
 # tidak ada home directory, dokumen, database, web root, atau konfigurasi.
 set -uo pipefail
 
-VERSION="2.0.0"
+VERSION="2.1.0"
 APPLY=false
 ASSUME_YES=false
 NONINTERACTIVE=false
@@ -24,6 +24,7 @@ ONLY=""
 SKIP=""
 TOTAL_KB=0
 ACTION="clean"
+JSON_LINES=()
 
 # Awalan root opsional untuk tes dan chroot. Kosong berarti sistem asli.
 ROOT="${CLEANUP_VPS_ROOT:-}"
@@ -66,7 +67,7 @@ Opsi:
   --autoremove       Sertakan apt autoremove saat apply.
   --config FILE      Baca konfigurasi aman format KEY=VALUE.
   --log FILE         Tambahkan log bertanggal ke FILE.
-  --json             Ringkasan clean dalam JSON.
+  --json             Keluaran JSON untuk clean dan semua laporan.
   --quiet            Hanya tampilkan ringkasan.
   --help, -h         Bantuan ini.
   --version          Versi.
@@ -92,7 +93,9 @@ die() {
 }
 
 log() {
-  if ! $QUIET && ! $JSON; then
+  if $JSON; then
+    JSON_LINES+=("$1")
+  elif ! $QUIET; then
     printf '%s\n' "$1"
   fi
   if [ -n "$LOG_FILE" ]; then
@@ -101,7 +104,9 @@ log() {
 }
 
 summary() {
-  if ! $JSON; then
+  if $JSON; then
+    JSON_LINES+=("$1")
+  else
     printf '%s\n' "$1"
   fi
   if [ -n "$LOG_FILE" ]; then
@@ -115,6 +120,29 @@ human() {
     else if (kb >= 1024) printf "%.1f MB", kb / 1024;
     else printf "%d KB", kb;
   }'
+}
+
+json_escape() {
+  printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g' | tr '\n\r\t' '   '
+}
+
+disk_use_percent() {
+  [ -n "$ROOT" ] && return 0
+  df -P / 2>/dev/null | awk 'NR == 2 {gsub(/%/, "", $5); print $5}'
+}
+
+print_json_report() {
+  local pct warn=false first=true line
+  pct=$(disk_use_percent)
+  [ -n "$pct" ] && [ "$pct" -gt 90 ] 2>/dev/null && warn=true
+  printf '{"version":"%s","action":"%s","disk_use_percent":%s,"disk_warning":%s,"lines":[' \
+    "$VERSION" "$ACTION" "${pct:-null}" "$warn"
+  for line in "${JSON_LINES[@]}"; do
+    $first || printf ','
+    first=false
+    printf '"%s"' "$(json_escape "$line")"
+  done
+  printf ']}\n'
 }
 
 size_kb() {
@@ -245,6 +273,11 @@ disk_report() {
     return 0
   fi
   df -hP / 2>/dev/null | while IFS= read -r line; do log "$line"; done
+  local pct
+  pct=$(disk_use_percent)
+  if [ -n "$pct" ] && [ "$pct" -gt 90 ] 2>/dev/null; then
+    log "  PERINGATAN: disk / terpakai ${pct}% (di atas 90%). Segera bebaskan ruang."
+  fi
   section "Inode"
   df -iP / 2>/dev/null | while IFS= read -r line; do log "$line"; done
   section "Folder sistem terbesar"
@@ -312,11 +345,17 @@ docker_ids() {
 }
 
 docker_report() {
-  section "Docker dangling"
-  local ids count
+  section "Docker"
+  local ids count total_bytes=0 bytes id
   if ! ids=$(docker_ids); then
     log "  Docker tidak tersedia atau daemon tidak menjawab."
     return 0
+  fi
+  log "  Pemakaian Docker (docker system df):"
+  timeout 10 docker system df 2>/dev/null |
+    while IFS= read -r line; do log "    $line"; done
+  if [ -d /var/lib/docker ]; then
+    log "  Ukuran /var/lib/docker: $(human "$(size_kb /var/lib/docker)")"
   fi
   if [ -z "$ids" ]; then
     log "  Tidak ada image dangling."
@@ -324,6 +363,12 @@ docker_report() {
   fi
   count=$(printf '%s\n' "$ids" | grep -c .)
   log "  Image dangling: $count"
+  for id in $ids; do
+    bytes=$(timeout 10 docker image inspect --format '{{.Size}}' "$id" 2>/dev/null)
+    case "$bytes" in ''|*[!0-9]*) bytes=0 ;; esac
+    total_bytes=$((total_bytes + bytes))
+  done
+  log "  Total ukuran image dangling: $(human $((total_bytes / 1024)))"
   timeout 10 docker images -f dangling=true --format '  {{.ID}}  {{.Size}}  {{.CreatedSince}}' 2>/dev/null |
     head -n "$TOP" | while IFS= read -r line; do log "$line"; done
   log "  Volume, container, dan image bernama tidak disentuh."
@@ -338,7 +383,7 @@ snap_disabled() {
 
 snap_report() {
   section "Snap nonaktif"
-  local rows count
+  local rows count total_kb=0 kb snap_file
   if ! rows=$(snap_disabled); then
     log "  Snap tidak tersedia pada lingkungan ini."
     return 0
@@ -349,8 +394,18 @@ snap_report() {
   fi
   count=$(printf '%s\n' "$rows" | grep -c .)
   log "  Revisi nonaktif: $count"
-  printf '%s\n' "$rows" | head -n "$TOP" |
-    while read -r name revision; do log "  $name revisi $revision"; done
+  while read -r name revision; do
+    snap_file="/var/lib/snapd/snaps/${name}_${revision}.snap"
+    kb=$(size_kb "$snap_file")
+    total_kb=$((total_kb + kb))
+    log "  $name revisi $revision ($(human "$kb"))"
+  done <<EOF
+$(printf '%s\n' "$rows" | head -n "$TOP")
+EOF
+  log "  Total ukuran revisi nonaktif yang ditampilkan: $(human "$total_kb")"
+  if [ -d /var/lib/snapd/snaps ]; then
+    log "  Ukuran /var/lib/snapd/snaps: $(human "$(size_kb /var/lib/snapd/snaps)")"
+  fi
 }
 
 kernels_report() {
@@ -685,3 +740,7 @@ case "$ACTION" in
   kernels) kernels_report ;;
   menu) menu ;;
 esac
+
+if $JSON && [ "$ACTION" != "clean" ] && [ "$ACTION" != "menu" ]; then
+  print_json_report
+fi

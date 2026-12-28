@@ -23,7 +23,8 @@ directories, documents, databases, web roots, or config files.
 - Remove dangling Docker images, only when asked
 - Remove disabled Snap revisions, only when asked
 - Report old kernels, never remove them
-- Interactive menu, config file, dated log, and JSON summary
+- Interactive menu, config file, dated log, and JSON for clean and reports
+- Docker and Snap size reports, disk warning above 90 percent
 
 ## Usage
 
@@ -56,6 +57,7 @@ sudo ./cleanup-vps.sh clean --apply --only logs,tmp --days 14
 
 # JSON summary for scripts
 ./cleanup-vps.sh clean --json
+./cleanup-vps.sh report --json
 ```
 
 Run `./cleanup-vps.sh --help` for all commands and options.

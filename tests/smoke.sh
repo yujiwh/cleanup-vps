@@ -27,7 +27,7 @@ export CLEANUP_VPS_ROOT="$ROOT"
 
 bash -n "$SCRIPT" || fail "sintaks bash gagal"
 bash "$SCRIPT" --help | grep -q 'Menu interaktif' || fail "bantuan menu tidak ada"
-bash "$SCRIPT" --version | grep -q 'cleanup-vps 2.0.0' || fail "versi salah"
+bash "$SCRIPT" --version | grep -q 'cleanup-vps 2.1.0' || fail "versi salah"
 bash "$SCRIPT" --days abc >/dev/null 2>&1 && fail "--days abc harus gagal"
 bash "$SCRIPT" clean --only tidakada >/dev/null 2>&1 && fail "modul asing harus gagal"
 
@@ -37,6 +37,12 @@ bash "$SCRIPT" report >/dev/null || fail "report gagal"
 
 bash "$SCRIPT" clean --json >"$ROOT/out.json" || fail "json gagal"
 python3 -m json.tool "$ROOT/out.json" >/dev/null || fail "json tidak valid"
+
+for cmd in report disk docker snap; do
+  bash "$SCRIPT" "$cmd" --json >"$ROOT/$cmd.json" || fail "json $cmd gagal"
+  python3 -m json.tool "$ROOT/$cmd.json" >/dev/null || fail "json $cmd tidak valid"
+  grep -q '"disk_warning"' "$ROOT/$cmd.json" || fail "json $cmd tanpa disk_warning"
+done
 
 printf 'DAYS=7\nTOP=5\n' >"$ROOT/test.conf"
 bash "$SCRIPT" clean --config "$ROOT/test.conf" --only logs >/dev/null ||

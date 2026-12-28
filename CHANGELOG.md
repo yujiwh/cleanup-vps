@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.1.0
+
+- Detailed Docker size report: `docker system df`, total dangling
+  image size, and `/var/lib/docker` size when present.
+- Detailed Snap size report: size per disabled revision, their total,
+  and `/var/lib/snapd/snaps` size when present.
+- `--json` now works for every report command, not only `clean`.
+  JSON includes disk use percent and a disk warning flag.
+- Disk warning when `/` is over 90 percent used.
+- Dry-run stays the default and user data is still untouched.
+
 ## 2.0.0
 
 - Menu interaktif 11 pilihan dan perintah laporan terpisah.
